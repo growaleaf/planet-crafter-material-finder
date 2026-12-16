@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planet Crafter Material Source Finder</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    background: #11161c;
+    color: #e4e9ee;
+    padding: 1rem;
+  }
+  h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+  .sub { color: #9aa6b2; font-size: 0.85rem; margin: 0 0 1rem; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+  }
+  .controls input, .controls select {
+    background: #1b232c;
+    color: #e4e9ee;
+    border: 1px solid #2c3644;
+    border-radius: 6px;
+    padding: 0.5rem 0.6rem;
+    font-size: 0.9rem;
+  }
+  #search { flex: 1 1 220px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 0.5rem 0.6rem; vertical-align: top; border-bottom: 1px solid #222c36; }
+  th { cursor: pointer; color: #9aa6b2; font-weight: 600; white-space: nowrap; user-select: none; }
+  th.sorted { color: #e4e9ee; }
+  tr:hover td { background: #161e26; }
+  .name { font-weight: 600; white-space: nowrap; }
+  .tag { display: inline-block; font-size: 0.72rem; color: #9aa6b2; background: #1b232c; border: 1px solid #2c3644; border-radius: 4px; padding: 0.1rem 0.4rem; }
+  .count { color: #9aa6b2; font-size: 0.85rem; margin-bottom: 0.5rem; }
+  footer { margin-top: 1.5rem; color: #7a8591; font-size: 0.78rem; line-height: 1.5; }
+  .trunc-note { color: #7a8591; font-style: italic; }
+  .empty-row td { text-align: center; color: #9aa6b2; padding: 1.5rem; }
+</style>
+</head>
+<body>
+<h1>Planet Crafter Material Source Finder</h1>
+<p class="sub">Where to get it, and what it's used for. Single source; verify in game.</p>
+
+<div class="controls">
+  <input id="search" type="search" placeholder="Search by name, worlds or use..." autocomplete="off">
+  <select id="sectionFilter">
+    <option value="">All material types</option>
+  </select>
+  <select id="worldFilter">
+    <option value="">All worlds</option>
+  </select>
+  <select id="contentFilter">
+    <option value="">Base Game and DLC</option>
+  </select>
+</div>
+
+<p class="count" id="count"></p>
+
+<table id="table">
+  <thead>
+    <tr>
+      <th data-key="name">Name</th>
+      <th data-key="section">Type</th>
+      <th data-key="content">Content</th>
+      <th data-key="worlds">Worlds</th>
+      <th data-key="howToGet">How to Get It</th>
+      <th data-key="usedFor">Used For</th>
+    </tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<footer>
+  Source: <a href="https://bloxodes.com/wiki/planet-crafter/materials" style="color:#9aa6b2;">bloxodes.com/wiki/planet-crafter/materials</a>,
+  fetched 2026-12-16. Single source; verify in game.
+  Unofficial fan tool, not affiliated with the game's developer or publisher.
+</footer>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  var state = { sortKey: "name", sortDir: 1 };
+
+  var sectionFilter = document.getElementById("sectionFilter");
+  var worldFilter = document.getElementById("worldFilter");
+  var contentFilter = document.getElementById("contentFilter");
+  var searchInput = document.getElementById("search");
+  var rowsEl = document.getElementById("rows");
+  var countEl = document.getElementById("count");
+
+  function uniqueSorted(values) {
+    var seen = {};
+    var out = [];
+    values.forEach(function (v) {
+      if (v && !seen[v]) {
+        seen[v] = true;
+        out.push(v);
+      }
+    });
+    out.sort();
+    return out;
+  }
+
+  function uniqueWorlds() {
+    var set = {};
+    MATERIALS.forEach(function (m) {
+      if (!m.worlds) return;
+      m.worlds.split(",").forEach(function (part) {
+        part.split(" and ").forEach(function (w) {
+          w = w.trim();
+          if (w) set[w] = true;
+        });
+      });
+    });
+    return Object.keys(set).sort();
+  }
+
+  function populateSelect(select, values) {
+    values.forEach(function (v) {
+      var opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      select.appendChild(opt);
+    });
+  }
+
+  populateSelect(sectionFilter, uniqueSorted(MATERIALS.map(function (m) { return m.section; })));
+  populateSelect(contentFilter, uniqueSorted(MATERIALS.map(function (m) { return m.content; })));
+  populateSelect(worldFilter, uniqueWorlds());
+
+  function escapeHtml(s) {
+    if (!s) return "";
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function matches(m, q, section, world, content) {
+    if (section && m.section !== section) return false;
+    if (content && m.content !== content) return false;
+    if (world && (!m.worlds || m.worlds.indexOf(world) === -1)) return false;
+    if (q) {
+      var hay = [m.name, m.worlds, m.howToGet, m.usedFor, m.section].join(" ").toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    return true;
+  }
+
+  function render() {
+    var q = searchInput.value.trim().toLowerCase();
+    var section = sectionFilter.value;
+    var world = worldFilter.value;
+    var content = contentFilter.value;
+
+    var filtered = MATERIALS.filter(function (m) {
+      return matches(m, q, section, world, content);
+    });
+
+    var key = state.sortKey;
+    var dir = state.sortDir;
+    filtered.sort(function (a, b) {
+      var av = (a[key] || "").toLowerCase();
+      var bv = (b[key] || "").toLowerCase();
+      if (av < bv) return -1 * dir;
+      if (av > bv) return 1 * dir;
+      return 0;
+    });
+
+    countEl.textContent = filtered.length + " of " + MATERIALS.length + " materials";
+
+    rowsEl.innerHTML = "";
+    if (filtered.length === 0) {
+      var tr = document.createElement("tr");
+      tr.className = "empty-row";
+      var td = document.createElement("td");
+      td.colSpan = 6;
+      td.textContent = "No materials match.";
+      tr.appendChild(td);
+      rowsEl.appendChild(tr);
+      return;
+    }
+
+    filtered.forEach(function (m) {
+      var tr = document.createElement("tr");
+      tr.innerHTML =
+        '<td class="name">' + escapeHtml(m.name) + "</td>" +
+        '<td><span class="tag">' + escapeHtml(m.section) + "</span></td>" +
+        '<td><span class="tag">' + escapeHtml(m.content) + "</span></td>" +
+        "<td>" + escapeHtml(m.worlds) + "</td>" +
+        "<td>" + escapeHtml(m.howToGet) + (m.howToGetTruncated ? ' <span class="trunc-note">(more in game)</span>' : "") + "</td>" +
+        "<td>" + escapeHtml(m.usedFor) + (m.usedForTruncated ? ' <span class="trunc-note">(more in game)</span>' : "") + "</td>";
+      rowsEl.appendChild(tr);
+    });
+  }
+
+  document.querySelectorAll("th[data-key]").forEach(function (th) {
+    th.addEventListener("click", function () {
+      var key = th.getAttribute("data-key");
+      if (state.sortKey === key) {
+        state.sortDir *= -1;
+      } else {
+        state.sortKey = key;
+        state.sortDir = 1;
+      }
+      document.querySelectorAll("th[data-key]").forEach(function (h) { h.classList.remove("sorted"); });
+      th.classList.add("sorted");
+      render();
+    });
+  });
+
+  searchInput.addEventListener("input", render);
+  sectionFilter.addEventListener("change", render);
+  worldFilter.addEventListener("change", render);
+  contentFilter.addEventListener("change", render);
+
+  render();
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { matches: matches };
+  }
+})();
+</script>
+</body>
+</html>
